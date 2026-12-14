@@ -1,0 +1,68 @@
+name: ShenLing Tests
+
+on:
+  push:
+    branches:
+      - test
+      - main
+  pull_request:
+    branches:
+      - test
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shenling-tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node-tests:
+    name: Node tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Show runtime version
+        run: node --version
+
+      - name: Check committed whitespace
+        shell: bash
+        env:
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            git diff --check "${PR_BASE_SHA}" "${PR_HEAD_SHA}"
+          elif [[ "${GITHUB_EVENT_NAME}" == "push" \
+            && -n "${PUSH_BEFORE_SHA}" \
+            && "${PUSH_BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]]; then
+            git diff --check "${PUSH_BEFORE_SHA}" "${GITHUB_SHA}"
+          else
+            git show --check --format= "${GITHUB_SHA}"
+          fi
+
+      - name: Check JavaScript syntax
+        shell: bash
+        run: |
+          {
+            printf '%s\0' index.js
+            find src tests tools -type f \( -name '*.js' -o -name '*.mjs' \) -print0
+          } | xargs -0 -n1 node --check
+
+      - name: Run automated tests
+        run: node --test --test-timeout=60000 "tests/*.test.mjs" "tests/poc/*.test.mjs"
