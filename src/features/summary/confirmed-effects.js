@@ -120,8 +120,7 @@ export function createConfirmedEffectsCoordinator(options = {}) {
     return changed;
   }
 
-  function getNextTask() {
-    const state = getState();
+  function getNextTask(state = getState()) {
     const identity = getIdentity();
     if (!identity) return null;
     const requestedKeys = new Set(queued.keys());
@@ -146,14 +145,15 @@ export function createConfirmedEffectsCoordinator(options = {}) {
     scheduled = false;
     if (running) return;
     recoverEffectsForCurrentChat();
-    const task = getNextTask();
+    let state = getState();
+    let task = getNextTask(state);
     if (!task) return;
+    const { taskKey, chatIdentity } = task;
     running = true;
     try {
-      const state = getState();
       const settings = getSettings();
-      const memory = queued.get(task.taskKey) || getMemory(task);
-      queued.delete(task.taskKey);
+      const memory = queued.get(taskKey) || getMemory(task);
+      queued.delete(taskKey);
       for (const name of CONFIRMED_SUMMARY_EFFECT_NAMES) {
         const effects = ensureEffects(task);
         if (effects[name] === 'SUCCEEDED' || effects[name] === 'SKIPPED') continue;
@@ -164,36 +164,40 @@ export function createConfirmedEffectsCoordinator(options = {}) {
           saveState();
           continue;
         }
-        if (getIdentity() !== task.chatIdentity) return;
+        if (getIdentity() !== chatIdentity) return;
         effects[name] = 'RUNNING';
         task.updatedAt = formatTimestamp();
         saveState();
+        let failed = false;
         try {
           await runEffect(name, { task, memory, state });
-          if (getIdentity() !== task.chatIdentity) {
-            deferredRecoveries.set(task.chatIdentity, { taskKey: task.taskKey, name });
-            return;
-          }
-          effects[name] = 'SUCCEEDED';
-          delete task.effectReasonCodes?.[name];
         } catch {
-          if (getIdentity() !== task.chatIdentity) {
-            deferredRecoveries.set(task.chatIdentity, { taskKey: task.taskKey, name });
-            return;
-          }
-          effects[name] = 'FAILED';
+          failed = true;
+        }
+        if (getIdentity() !== chatIdentity) {
+          deferredRecoveries.set(chatIdentity, { taskKey, name });
+          return;
+        }
+        state = getState();
+        task = getConfirmedSummaryTasks(state).find(item => item.taskKey === taskKey);
+        if (task?.status !== 'SUMMARIZED' || task.chatIdentity !== chatIdentity || task.effects?.[name] !== 'RUNNING') return;
+        task.effects[name] = failed ? 'FAILED' : 'SUCCEEDED';
+        if (failed) {
           task.effectReasonCodes = { ...(task.effectReasonCodes || {}), [name]: SAFE_EFFECT_REASON_CODE };
           logEffectFailure(name);
+        } else {
+          delete task.effectReasonCodes?.[name];
         }
         task.updatedAt = formatTimestamp();
         saveState();
       }
-      if (getIdentity() === task.chatIdentity) {
+      if (getIdentity() === chatIdentity) {
         await runAutoGrandMemory();
       }
     } finally {
       running = false;
-      if (getNextTask()) scheduleConfirmedEffects(getNextTask().taskKey);
+      const nextTask = getNextTask();
+      if (nextTask) scheduleConfirmedEffects(nextTask.taskKey);
     }
   }
 
@@ -203,7 +207,8 @@ export function createConfirmedEffectsCoordinator(options = {}) {
     drainConfirmedEffects,
     handleChatChanged: () => {
       const recovered = recoverEffectsForCurrentChat();
-      if (recovered || getNextTask()) scheduleConfirmedEffects(getNextTask()?.taskKey);
+      const nextTask = getNextTask();
+      if (nextTask) scheduleConfirmedEffects(nextTask.taskKey);
       return recovered;
     },
     isRunning: () => running,

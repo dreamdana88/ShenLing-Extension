@@ -513,18 +513,22 @@ function hasCompletedConfirmedEffects(task) {
   ));
 }
 
+// 扫描会浅拷贝 summary，但沿用队列。只在队列首次载入或迁移时规范化任务。
+const normalizedConfirmedQueues = new WeakSet();
+
 export function normalizeSummaryLifecycleMetadata(chatState = getChatState()) {
-  if (!isPlainObject(chatState.summary)) {
-    chatState.summary = cloneData(defaultChatState.summary);
+  let summary = chatState.summary;
+  if (summary?.lifecycleSchemaVersion !== 1 || !normalizedConfirmedQueues.has(summary.confirmedTasks)) {
+    summary = mergeDefaults(summary, cloneData(defaultChatState.summary));
+    chatState.summary = summary;
+    summary.lifecycleSchemaVersion = 1;
+    summary.processedMessageFingerprints = normalizeProcessedMessageFingerprints(summary.processedMessageFingerprints);
+    summary.memoryCountedMessageIds = normalizeMemoryCountedMessageIds(summary.memoryCountedMessageIds);
+    summary.retainedArchiveMessageIds = normalizeMemoryCountedMessageIds(summary.retainedArchiveMessageIds);
+    delete summary.pending;
+    summary.confirmedTasks = normalizeConfirmedSummaryTasks(summary.confirmedTasks);
+    normalizedConfirmedQueues.add(summary.confirmedTasks);
   }
-  chatState.summary = mergeDefaults(chatState.summary, cloneData(defaultChatState.summary));
-  const summary = chatState.summary;
-  summary.lifecycleSchemaVersion = 1;
-  summary.processedMessageFingerprints = normalizeProcessedMessageFingerprints(summary.processedMessageFingerprints);
-  summary.memoryCountedMessageIds = normalizeMemoryCountedMessageIds(summary.memoryCountedMessageIds);
-  summary.retainedArchiveMessageIds = normalizeMemoryCountedMessageIds(summary.retainedArchiveMessageIds);
-  delete summary.pending;
-  summary.confirmedTasks = normalizeConfirmedSummaryTasks(summary.confirmedTasks);
 
   if (summary.confirmedQueueActivatedAt) {
     summary.confirmedTasks.forEach(task => {
@@ -537,11 +541,14 @@ export function normalizeSummaryLifecycleMetadata(chatState = getChatState()) {
 
   const archiveBoundary = getLatestArchiveBoundary(summary);
   if (archiveBoundary >= 0) {
-    summary.confirmedTasks = summary.confirmedTasks.filter(task => {
-      if (task.originalMessageId > archiveBoundary) return true;
-      if (task.status === 'CANCELLED') return false;
-      return task.status !== 'SUMMARIZED' || !hasCompletedConfirmedEffects(task);
-    });
+    const tasks = summary.confirmedTasks;
+    for (let index = tasks.length - 1; index >= 0; index--) {
+      const task = tasks[index];
+      if (task.originalMessageId > archiveBoundary) continue;
+      if (task.status === 'CANCELLED' || (task.status === 'SUMMARIZED' && hasCompletedConfirmedEffects(task))) {
+        tasks.splice(index, 1);
+      }
+    }
   }
   return summary;
 }

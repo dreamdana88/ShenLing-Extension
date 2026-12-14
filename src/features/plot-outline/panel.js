@@ -6,6 +6,7 @@
   saveChatState,
   saveGlobalSettings,
 } from '../../core/settings.js';
+import { captureChatScope, evaluateChatScope, isChatScopeAvailable } from '../../core/chat-scope.js';
 import {
   cloneData,
   escapeHtml,
@@ -441,6 +442,7 @@ function bindEditorEvents(panelRoot) {
     if (!outline.chapters.length) return;
     panelState.editing = {
       target: 'saved',
+      scope: captureChatScope(),
       data: cloneOutlineData({ storyCore: outline.storyCore, chapters: outline.chapters }),
     };
     refreshPanel();
@@ -462,6 +464,10 @@ function bindEditorEvents(panelRoot) {
   panelRoot.querySelector('[data-slx-outline-editor-save]')?.addEventListener('click', () => {
     const editing = panelState.editing;
     if (!editing) return;
+    if (editing.target === 'saved' && !evaluateChatScope(editing.scope).valid) {
+      notifyOutline('warning', '聊天已切换，未保存大纲修改，请在当前聊天重新打开编辑器。');
+      return;
+    }
     const data = editing.data;
     data.storyCore.logline = String(panelRoot.querySelector('[data-slx-outline-edit="logline"]')?.value || '').trim();
     data.storyCore.conflict = String(panelRoot.querySelector('[data-slx-outline-edit="conflict"]')?.value || '').trim();
@@ -482,7 +488,7 @@ function bindEditorEvents(panelRoot) {
 
     const normalized = normalizeEditedOutline(data);
     if (editing.target === 'draft') {
-      panelState.draft = normalized;
+      panelState.draft = { ...normalized, scope: data.scope };
     } else {
       const chatState = getChatState();
       const outline = getPlotOutlineState(chatState);
@@ -542,13 +548,19 @@ export function bindPlotOutlinePanelEvents(panelRoot) {
 
   panelRoot.querySelector('[data-slx-outline-generate]')?.addEventListener('click', async () => {
     if (panelState.generationStatus === 'running') return;
+    const scope = captureChatScope();
+    if (!isChatScopeAvailable(scope)) {
+      notifyOutline('warning', '无法识别当前聊天，请先打开聊天再生成剧情大纲。');
+      return;
+    }
     const userDirection = readDirectionAndPersist(panelRoot);
     panelState.generationStatus = 'running';
     panelState.generationError = '';
     refreshPanel();
     try {
       const result = await runPlotOutlineGeneration({ userDirection });
-      panelState.draft = result.draft;
+      if (!evaluateChatScope(scope).valid) throw new Error('聊天已切换，本次大纲草稿已丢弃，请重新生成。');
+      panelState.draft = { ...result.draft, scope };
       panelState.draftReplacements = result.replacements || 0;
       panelState.generationStatus = 'success';
       clearExpandedChapters('draft');
@@ -565,6 +577,10 @@ export function bindPlotOutlinePanelEvents(panelRoot) {
 
   panelRoot.querySelector('[data-slx-outline-save-draft]')?.addEventListener('click', () => {
     if (!panelState.draft) return;
+    if (!evaluateChatScope(panelState.draft.scope).valid) {
+      notifyOutline('warning', '聊天已切换，无法保存这份大纲草稿，请在当前聊天重新生成。');
+      return;
+    }
     const chatState = getChatState();
     const outline = getPlotOutlineState(chatState);
     outline.storyCore = panelState.draft.storyCore;

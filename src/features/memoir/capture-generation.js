@@ -10,6 +10,7 @@ import {
   notifyBackgroundStreamingFallbackOnce,
   resolveConfiguredGenerationTransport,
 } from '../../core/generation.js';
+import { captureChatScope, evaluateChatScope, isChatScopeAvailable } from '../../core/chat-scope.js';
 import {
   resolvePromptMessages,
 } from '../../core/prompt-overrides.js';
@@ -215,6 +216,18 @@ export async function runCaptureGeneration({
   apiMode,
   persist = true,
 } = {}) {
+  const scope = persist ? captureChatScope() : null;
+  const checkCaptureScope = () => {
+    if (!scope || evaluateChatScope(scope).valid) return;
+    const message = isChatScopeAvailable(scope)
+      ? '聊天已切换，设定采集结果未保存，请重新采集。'
+      : '无法识别当前聊天，请先打开聊天再采集设定。';
+    const toastr = globalThis.toastr || globalThis.parent?.toastr;
+    toastr?.warning?.(message, '设定采集');
+    throw createWorkflowError('CaptureScopeError', message);
+  };
+  checkCaptureScope();
+
   const startedAt = formatTimestamp();
   const startedMs = nowMs();
   const resolvedApiMode = resolveApiMode(apiMode);
@@ -226,6 +239,7 @@ export async function runCaptureGeneration({
 
   try {
     prepared = await prepareCaptureGeneration({ captureState, materialOptions, macroOverrides });
+    checkCaptureScope();
     if (!prepared.ok) {
       const summary = prepared.errors.map(error => error.message || error.code).filter(Boolean).join('；');
       throw createWorkflowError('CapturePreflightError', summary || '设定采集材料预检未通过。', {
@@ -260,6 +274,7 @@ export async function runCaptureGeneration({
       });
     }
 
+    checkCaptureScope();
     const targetCapture = persist ? getMemoirState().capture : prepared.capture;
     const previousCount = targetCapture.drafts.length;
     targetCapture.drafts = appendCaptureDrafts(targetCapture.drafts, parseResult.entries);
@@ -295,6 +310,8 @@ export async function runCaptureGeneration({
       drafts: targetCapture.drafts,
     };
   } catch (error) {
+    if (error.name === 'CaptureScopeError') throw error;
+    checkCaptureScope();
     const generationErrorContext = getGenerationErrorContext(error);
     const errorCode = generationErrorContext?.code || '';
     const errorStage = generationErrorContext?.stage || '';

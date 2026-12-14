@@ -368,6 +368,7 @@ for (const [name, mutateUser] of [
 test('a registered word replacement survives an early MESSAGE_UPDATED only when every expected value matches', () => {
   const harness = createHarness();
   const task = confirmTailUser(harness);
+  const originalFingerprint = task.assistantFingerprint;
   assert.equal(harness.coordinator.prepareControlledReplacement(1, 'A 的替换版本'), true);
   harness.current.messages[1] = assistant('A 的替换版本');
   harness.coordinator.reconcileCurrentChatTasks();
@@ -380,7 +381,7 @@ test('a registered word replacement survives an early MESSAGE_UPDATED only when 
   mismatchedHarness.current.messages[1] = assistant('手动改成了其他版本');
   mismatchedHarness.coordinator.reconcileCurrentChatTasks();
   assert.equal(mismatchedHarness.taskList()[0].status, 'CANCELLED');
-  assert.notEqual(task.assistantFingerprint, harness.taskList()[0].assistantFingerprint);
+  assert.notEqual(originalFingerprint, harness.taskList()[0].assistantFingerprint);
 });
 
 test('a pending setChatMessageContent replacement survives MESSAGE_UPDATED and summarizes the replacement once', async () => {

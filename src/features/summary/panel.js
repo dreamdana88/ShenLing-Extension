@@ -15,7 +15,9 @@ import {
   getChatMessageById,
   setChatMessageContent,
 } from '../../core/chat.js';
+import { captureChatScope, evaluateChatScope } from '../../core/chat-scope.js';
 import {
+  assertGrandMemoryContent,
   extractMemoryBlocks,
   getLegacyArchiveBatchSize,
   normalizeGrandMemoryBlock,
@@ -44,6 +46,7 @@ import {
   summarizeOpeningMessage,
   writeManualMemoryToMessage,
 } from './manual.js';
+import { evaluateManualChatGuards } from './manual-guard.js';
 import { notifySummary } from './runtime.js';
 import {
   clearStaleSummaryRunningTask,
@@ -176,6 +179,7 @@ function openMemoryEditorForMessage(messageId) {
   const memories = extractMemoryBlocks(chatMessage.message);
   if (memories.length === 0) throw new Error(`第 ${Number(messageId)} 楼没有 <memory> 小总结。`);
   memoryEditorState = {
+    scope: captureChatScope(),
     messageId: Number(messageId),
     content: memories.at(-1) || '',
     saveLabel: '保存',
@@ -189,31 +193,35 @@ function closeMemoryEditor() {
 }
 
 async function saveMemoryEditorContent() {
-  if (!memoryEditorState) return;
-  const messageId = memoryEditorState.messageId;
+  const editor = memoryEditorState;
+  if (!editor) return;
+  const { messageId, scope } = editor;
+  if (!evaluateChatScope(scope).valid) throw new Error('聊天已切换或不可用，请重新打开小总结编辑器。');
   const textarea = getPanelRoot()?.querySelector('[data-slx-memory-editor-content]');
   const rawContent = String(textarea?.value || '').trim();
   if (!rawContent) throw new Error('小总结内容不能为空。');
 
-  memoryEditorState.saveLabel = '保存中...';
+  editor.saveLabel = '保存中...';
   refreshSummaryPanelAfterAction();
   try {
-    await writeManualMemoryToMessage(messageId, rawContent);
-    memoryEditorState = {
-      messageId,
-      content: normalizeMemoryBlock(rawContent),
-      saveLabel: '已保存',
-    };
+    const result = await writeManualMemoryToMessage(messageId, rawContent, {
+      chatIdentity: scope.chatId,
+      validateAfterWrite: () => evaluateManualChatGuards(scope),
+    });
+    if (!result.ok) throw new Error('保存期间聊天已切换，请返回原聊天核对小总结。');
+    editor.content = normalizeMemoryBlock(rawContent);
+    editor.saveLabel = '已保存';
     notifySummary('success', `已保存第 ${messageId} 楼小总结。`, '小总结管理');
     refreshSummaryPanelAfterAction();
     window.setTimeout(() => {
-      if (memoryEditorState?.messageId === messageId) {
-        memoryEditorState.saveLabel = '保存';
+      if (memoryEditorState === editor) {
+        editor.saveLabel = '保存';
         refreshSummaryPanelAfterAction();
       }
     }, 1500);
   } catch (error) {
-    memoryEditorState.saveLabel = '保存';
+    clearSummaryWriteIgnored(messageId, scope.chatId);
+    editor.saveLabel = '保存';
     notifySummary('error', error.message || String(error), '保存小总结失败');
     refreshSummaryPanelAfterAction();
   }
@@ -225,6 +233,7 @@ function openGrandMemoryEditor(summaryMessageId) {
   if (!chatMessage) throw new Error(`未找到第 ${messageId} 楼大总结。`);
   if (!GRAND_MEMORY_BLOCK_RE.test(chatMessage.message)) throw new Error(`第 ${messageId} 楼没有 <grand_memory>。`);
   grandMemoryEditorState = {
+    scope: captureChatScope(),
     messageId,
     content: chatMessage.message.trim(),
     saveLabel: '保存',
@@ -238,35 +247,36 @@ function closeGrandMemoryEditor() {
 }
 
 async function saveGrandMemoryEditorContent() {
-  if (!grandMemoryEditorState) return;
-  const messageId = grandMemoryEditorState.messageId;
+  const editor = grandMemoryEditorState;
+  if (!editor) return;
+  const { messageId, scope } = editor;
+  if (!evaluateChatScope(scope).valid) throw new Error('聊天已切换或不可用，请重新打开大总结编辑器。');
   const textarea = getPanelRoot()?.querySelector('[data-slx-grand-memory-editor-content]');
   const rawContent = String(textarea?.value || '').trim();
   if (!rawContent) throw new Error('大总结内容不能为空。');
 
   const grandMemory = normalizeGrandMemoryBlock(rawContent);
-  grandMemoryEditorState.saveLabel = '保存中...';
+  assertGrandMemoryContent(grandMemory);
+  editor.saveLabel = '保存中...';
   refreshSummaryPanelAfterAction();
-  markSummaryWriteIgnored(messageId);
+  markSummaryWriteIgnored(messageId, 1500, scope.chatId);
   try {
     await setChatMessageContent(messageId, grandMemory);
-    grandMemoryEditorState = {
-      messageId,
-      content: grandMemory,
-      saveLabel: '已保存',
-    };
+    if (!evaluateChatScope(scope).valid) throw new Error('保存期间聊天已切换，请返回原聊天核对大总结。');
+    editor.content = grandMemory;
+    editor.saveLabel = '已保存';
     scanExistingSummaryState();
     notifySummary('success', `已保存第 ${messageId} 楼大总结。`, '归档管理器');
     refreshSummaryPanelAfterAction();
     window.setTimeout(() => {
-      if (grandMemoryEditorState?.messageId === messageId) {
-        grandMemoryEditorState.saveLabel = '保存';
+      if (grandMemoryEditorState === editor) {
+        editor.saveLabel = '保存';
         refreshSummaryPanelAfterAction();
       }
     }, 1500);
   } catch (error) {
-    clearSummaryWriteIgnored(messageId);
-    grandMemoryEditorState.saveLabel = '保存';
+    clearSummaryWriteIgnored(messageId, scope.chatId);
+    editor.saveLabel = '保存';
     notifySummary('error', error.message || String(error), '保存大总结失败');
     refreshSummaryPanelAfterAction();
   }

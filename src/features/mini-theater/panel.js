@@ -1507,6 +1507,60 @@ function renderModal() {
 
 // ── 预览弹窗 ──────────────────────────────────────────────────────────
 
+const THEATER_PREVIEW_SKIP_TAGS = new Set([
+  "STYLE", "SCRIPT", "PRE", "CODE", "TEXTAREA", "NOSCRIPT", "TEMPLATE", "SVG", "TITLE", "HEAD",
+]);
+const THEATER_PREVIEW_BREAK_TAGS = new Set([
+  "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "BR", "DD", "DETAILS", "DIV", "DL", "DT",
+  "FIELDSET", "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "H1", "H2", "H3", "H4", "H5", "H6",
+  "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "SECTION", "SUMMARY", "TABLE",
+  "CAPTION", "TBODY", "TD", "TFOOT", "TH", "THEAD", "TR", "UL",
+]);
+
+function formatTheaterHtmlForPreview(html) {
+  if (typeof document === "undefined") return html;
+  const isFullDocument = /^\s*(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+html\b|<(?:html|head|body)[\s>])/i.test(html);
+  const doc = isFullDocument ? new DOMParser().parseFromString(html, "text/html") : null;
+  const template = doc ? null : document.createElement("template");
+  if (template) template.innerHTML = html;
+  const root = doc ? doc.body : template.content;
+  const owner = root.ownerDocument;
+  const walker = owner.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        return THEATER_PREVIEW_SKIP_TAGS.has(node.nodeName.toUpperCase())
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_SKIP;
+      }
+      return /\S/.test(node.nodeValue) && /[\r\n]/.test(node.nodeValue)
+        ? NodeFilter.FILTER_ACCEPT
+        : NodeFilter.FILTER_SKIP;
+    },
+  });
+
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  if (nodes.length === 0) return html;
+
+  const atBreakBoundary = sibling => !sibling || THEATER_PREVIEW_BREAK_TAGS.has(sibling.nodeName);
+  for (const node of nodes) {
+    let body = node.nodeValue.replace(/\r\n?/g, "\n");
+    if (atBreakBoundary(node.previousSibling)) body = body.replace(/^(?:[ \t]*\n)+[ \t]*/, "");
+    if (atBreakBoundary(node.nextSibling)) body = body.replace(/[ \t]*(?:\n[ \t]*)+$/, "");
+
+    const fragment = owner.createDocumentFragment();
+    body.split("\n").forEach((line, index) => {
+      if (index > 0) fragment.append(owner.createElement("br"));
+      fragment.append(line);
+    });
+    node.replaceWith(fragment);
+  }
+
+  if (template) return template.innerHTML;
+  const doctype = doc.doctype ? new XMLSerializer().serializeToString(doc.doctype) + "\n" : "";
+  return doctype + doc.documentElement.outerHTML;
+}
+
 function renderPreviewOverlay() {
   if (!panelState.previewOpen) return "";
   const theme = getGlobalSettings().theme === "dark" ? "dark" : "light";
@@ -1539,7 +1593,7 @@ function renderPreviewOverlay() {
          </div>`
       : result.resultType === "html"
         ? `<div class="slx-theater-iframe-wrap">
-           <iframe class="slx-theater-iframe" sandbox="" srcdoc="${escapeAttribute(result.resultContent)}"></iframe>
+           <iframe class="slx-theater-iframe" sandbox="" srcdoc="${escapeAttribute(formatTheaterHtmlForPreview(result.resultContent))}"></iframe>
          </div>`
         : `<div class="slx-theater-text-body slx-theater-generated-text">${renderMarkdownText(result.resultContent)}</div>`;
   const bodyClass = [

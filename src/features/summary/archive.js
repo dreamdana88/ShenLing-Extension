@@ -9,6 +9,7 @@ import {
   setChatMessagesPartial,
 } from '../../core/chat.js';
 import {
+  captureChatScope,
   evaluateChatScope,
 } from '../../core/chat-scope.js';
 import {
@@ -24,6 +25,7 @@ import {
   saveChatState,
 } from '../../core/settings.js';
 import {
+  assertGrandMemoryContent,
   buildGrandMemoryMaterialPrompt,
   buildLegacyArchiveBatchMaterial,
   buildLegacyArchiveBatchPrompt,
@@ -226,7 +228,7 @@ async function hideArchivedMessages(candidateIds, summaryMessageId, chatState, g
   if (visibilityPlan.hideIds.length > 0) {
     await setChatMessagesPartial(
       visibilityPlan.hideIds.map(message_id => ({ message_id, is_hidden: true })),
-      { refresh: 'all' },
+      { refresh: 'affected' },
     );
   }
   return visibilityPlan;
@@ -303,7 +305,6 @@ export function getSafeAutoGrandArchiveTo(chatState = getChatState()) {
 export async function processAutoGrandMemory() {
   const settings = getGlobalSettings();
   const chatState = getChatState();
-  const chatIdentity = getCurrentChatIdentity();
   if (!shouldTriggerAutoGrandMemory(chatState, settings)) return;
   if (chatState.summary.runningTask !== 'none') return;
 
@@ -313,6 +314,8 @@ export async function processAutoGrandMemory() {
   const archiveFrom = previousArchiveTo >= 0 ? previousArchiveTo + 1 : 0;
   if (archiveFrom > archiveTo) return;
 
+  const scope = captureChatScope();
+  const chatIdentity = scope.chatId;
   beginSummaryTask(chatState, 'grand_memory', '大总结生成中。');
 
   try {
@@ -338,7 +341,7 @@ export async function processAutoGrandMemory() {
     const visibilityPlan = await hideArchivedMessages(
       createMessageIdRange(archiveFrom, archiveTo),
       summaryMessageId,
-      chatState,
+      getChatState(),
     );
     if (!isCurrentChatIdentity(chatIdentity)) return;
 
@@ -352,23 +355,28 @@ export async function processAutoGrandMemory() {
       createdAt: Date.now(),
     };
 
-    applyArchiveRecord(chatState, archiveRecord, archiveTo, visibilityPlan);
+    applyArchiveRecord(getChatState(), archiveRecord, archiveTo, visibilityPlan);
     saveChatState();
     scanExistingSummaryState();
     notifySummary('success', `已生成第 ${summaryMessageId} 楼大总结；本次隐藏 ${visibilityPlan.hideIds.length} 层，保留已归档剧情 ${visibilityPlan.retainedIds.length} 层。`);
     await processAutoTotalGrandMemory();
-    await tryExtractMemoirAfterGrandSummary(archiveRecord, grandMemory);
+    await tryExtractMemoirAfterGrandSummary(archiveRecord, grandMemory, scope);
     refreshSummaryPanelAfterAction();
   } catch (error) {
     if (!isCurrentChatIdentity(chatIdentity)) return;
-    failSummaryTask(chatState, error.message || String(error), '自动大总结失败');
+    failSummaryTask(getChatState(), error.message || String(error), '自动大总结失败');
   }
 }
 
 // 大总结后提炼回忆候选，暂存到 pending，交用户在回忆录面板确认（不直接写世界书）。
 // 用独立 try/catch 包裹：回忆录提炼失败绝不能影响已完成的大总结主流程。
 // 自动正式提炼显式 CONFIGURED：受统一后台流式开关控制，每次请求独立解析 transportPlan。
-async function tryExtractMemoirAfterGrandSummary(archiveRecord, grandMemoryText) {
+async function tryExtractMemoirAfterGrandSummary(archiveRecord, grandMemoryText, scope) {
+  // 自动压缩也可能跨聊天，不能在压缩返回后才捕获来源。
+  if (!evaluateChatScope(scope).valid) {
+    notifySummary('warning', '聊天已切换或不可用，已跳过本次回忆录提炼。', '回忆录');
+    return;
+  }
   try {
     const result = await tryExtractMemoirFromGrandSummary(archiveRecord, {
       generate: (prompt, opts = {}) => generateSummaryMemory(prompt, {
@@ -384,6 +392,10 @@ async function tryExtractMemoirAfterGrandSummary(archiveRecord, grandMemoryText)
     }
     if (!result.memories.length) {
       console.log('[蜃灵回忆录] 提炼完成，但无已完成事件可写入。');
+      return;
+    }
+    if (!evaluateChatScope(scope).valid) {
+      notifySummary('warning', '聊天已切换，回忆录候选未暂存，请在原聊天重新提炼。', '回忆录');
       return;
     }
     stageMemoirCandidates(result);
@@ -533,6 +545,11 @@ export function createTotalGrandMemoryPlan(
 
   const first = records[0]?.record || null;
   const last = records.at(-1)?.record || null;
+  const archiveTos = records.map(({ record: { archiveTo } }) => (
+    typeof archiveTo === 'number' || (typeof archiveTo === 'string' && archiveTo.trim())
+      ? Number(archiveTo)
+      : NaN
+  )).filter(Number.isFinite);
   return {
     baselineRecord: baseline?.record || null,
     freshRecords,
@@ -540,7 +557,7 @@ export function createTotalGrandMemoryPlan(
     count: records.length,
     freshCount: freshRecords.length,
     archiveFrom: first ? Number(first.archiveFrom) : null,
-    archiveTo: last ? Number(last.summaryMessageId) : null,
+    archiveTo: archiveTos.length ? Math.max(...archiveTos) : null,
     memoryFrom: first ? getArchiveRecordMemoryBoundary(first, 'from') : null,
     memoryTo: last ? getArchiveRecordMemoryBoundary(last, 'to') : null,
   };
@@ -815,6 +832,7 @@ export async function processLegacyGrandArchive({
         const prompt = buildLegacyArchiveBatchPrompt(batch, index, plan.batchTotal);
         const result = await generateSummaryMemory(prompt, batchGenerationOptions);
         if (discardOnArchiveGuardFailure()) return;
+        assertGrandMemoryContent(result, '批次摘要');
         batchSummaries.push({
           archiveFrom: batch[0]?.messageId ?? plan.archiveFrom,
           archiveTo: batch.at(-1)?.messageId ?? plan.archiveTo,

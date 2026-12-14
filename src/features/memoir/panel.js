@@ -1147,6 +1147,11 @@ async function runGeneration(panelRoot, region) {
     replaceCaptureRegion(panelRoot);
   } catch (error) {
     uiState.generating = false;
+    if (error.name === 'CaptureScopeError') {
+      uiState.error = null;
+      replaceCaptureRegion(panelRoot);
+      return;
+    }
     const preflight = Array.isArray(error.preflightErrors)
       ? error.preflightErrors.map(item => item.message || item.code).join('；')
       : '';

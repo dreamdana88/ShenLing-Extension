@@ -125,19 +125,25 @@ export function normalizeGrandMemoryBlock(content) {
   return `<grand_memory>\n${String(content || '').trim()}\n</grand_memory>`;
 }
 
+// 只在写入路径校验，读取和扫描旧楼层仍可容忍空块。
+export function assertGrandMemoryContent(content, label = '大总结') {
+  const body = String(content || '')
+    .replace(/<\/?[a-z][^>]*>/gi, '')
+    .replace(/\[(?:volume|emotion_changed|emotion)\s*:[^\]\r\n]*\]/gi, '')
+    .replace(/\[\w+\s*:[\s|]*\]/g, '')
+    .trim();
+  if (!body) throw new Error(`${label}缺少有效正文，已取消写入和隐藏。`);
+}
+
 export function forceGrandMemoryRange(content, memoryFrom, memoryTo) {
   const volumeLine = `[volume:${memoryFrom}-${memoryTo}]`;
-  let grandMemory = normalizeGrandMemoryBlock(content);
-
-  if (/^\s*\[volume\s*:[^\r\n]*\]\s*$/im.test(grandMemory)) {
-    return grandMemory.replace(/^\s*\[volume\s*:[^\r\n]*\]\s*$/im, volumeLine).trim();
-  }
-
-  if (/<grand_memory\b[^>]*>/i.test(grandMemory)) {
-    return grandMemory.replace(/<grand_memory\b[^>]*>/i, match => `${match}\n${volumeLine}`).trim();
-  }
-
-  return `<grand_memory>\n${volumeLine}\n${String(content || '').trim()}\n</grand_memory>`;
+  const grandMemory = normalizeGrandMemoryBlock(content);
+  const volumePattern = /^\s*\[volume\s*:[^\]\r\n]*\]\s*$/im;
+  const formatted = volumePattern.test(grandMemory)
+    ? grandMemory.replace(volumePattern, volumeLine)
+    : grandMemory.replace(/<grand_memory\b[^>]*>/i, match => `${match}\n${volumeLine}`);
+  assertGrandMemoryContent(formatted);
+  return formatted.trim();
 }
 
 export function isGrandMemoryOnly(content) {

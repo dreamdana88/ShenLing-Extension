@@ -12,6 +12,7 @@ import {
   notifyBackgroundStreamingFallbackOnce,
   resolveConfiguredGenerationTransport,
 } from '../../core/generation.js';
+import { captureChatScope, evaluateChatScope, isChatScopeAvailable } from '../../core/chat-scope.js';
 import {
   getBackgroundStreamingEnabled,
   getChatState,
@@ -1137,10 +1138,9 @@ function getDiaryContextOptions(roleName) {
   };
 }
 
-async function generateRoleDiary({ roleName, date }) {
+function generateRoleDiary({ roleName, date, context }) {
   const settings = getGlobalSettings();
   const fallbackDate = String(date || '').trim() || DIARY_DATE_FALLBACK_LABEL;
-  const context = await resolveDiaryContext(getDiaryContextOptions(roleName));
   const prompt = buildRoleDiaryPrompt({
     targetRoleName: roleName,
     diaryDate: date,
@@ -1158,10 +1158,9 @@ async function generateRoleDiary({ roleName, date }) {
   });
 }
 
-async function generateExchangeDiary({ roleName, date, userDiaryContent }) {
+function generateExchangeDiary({ roleName, date, context, userDiaryContent }) {
   const settings = getGlobalSettings();
   const fallbackDate = String(date || '').trim() || DIARY_DATE_FALLBACK_LABEL;
-  const context = await resolveDiaryContext(getDiaryContextOptions(roleName));
   const prompt = buildExchangeDiaryPrompt({
     targetRoleName: roleName,
     diaryDate: date,
@@ -1185,6 +1184,11 @@ async function createUnifiedDiaryDraft(panelRoot) {
   const date = String(panelRoot.querySelector('[data-slx-diary-compose-date]')?.value || '').trim();
   const userContent = String(panelRoot.querySelector('[data-slx-diary-compose-user-content]')?.value || '').trim();
   if (!roleName) return;
+  const scope = captureChatScope();
+  if (!isChatScopeAvailable(scope)) {
+    notifyDiary('warning', '无法识别当前聊天，请先打开聊天再生成日记。');
+    return;
+  }
 
   diaryPanelState.composeRoleName = roleName;
   diaryPanelState.composeDate = date;
@@ -1192,14 +1196,24 @@ async function createUnifiedDiaryDraft(panelRoot) {
   diaryPanelState.generationError = '';
   refreshPanel();
   const now = formatTimestamp();
+  const scopeChangedMessage = '聊天已切换，日记草稿未保存，请重新生成。';
   let generated = null;
   try {
+    const context = await resolveDiaryContext(getDiaryContextOptions(roleName));
+    if (!evaluateChatScope(scope).valid) throw new Error(scopeChangedMessage);
     generated = userContent
-      ? await generateExchangeDiary({ roleName, date, userDiaryContent: userContent })
-      : await generateRoleDiary({ roleName, date });
+      ? await generateExchangeDiary({ roleName, date, context, userDiaryContent: userContent })
+      : await generateRoleDiary({ roleName, date, context });
+    if (!evaluateChatScope(scope).valid) throw new Error(scopeChangedMessage);
   } catch (error) {
-    diaryPanelState.generationStatus = 'failed';
-    diaryPanelState.generationError = error.message || String(error);
+    if (evaluateChatScope(scope).valid) {
+      diaryPanelState.generationStatus = 'failed';
+      diaryPanelState.generationError = error.message || String(error);
+    } else {
+      diaryPanelState.generationStatus = 'idle';
+      diaryPanelState.generationError = '';
+      notifyDiary('warning', scopeChangedMessage);
+    }
     refreshPanel();
     return;
   }
