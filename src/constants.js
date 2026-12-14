@@ -1,7 +1,7 @@
 export const MODULE_NAME = 'shenling_assistant';
 export const CHAT_STATE_KEY = `${MODULE_NAME}_chat_state`;
 export const STORAGE_VERSION = 1;
-export const PLUGIN_VERSION = '0.17.56';
+export const PLUGIN_VERSION = '0.17.57';
 export const DEFAULT_SUMMARY_INCLUDE_TAGS = Object.freeze(['content']);
 export const DEFAULT_SUMMARY_EXCLUDE_TAGS = Object.freeze(['thinking', 'wave']);
 export const MEMORY_BLOCK_RE = /<memory>[\s\S]*?<\/memory>/gi;
@@ -40,6 +40,7 @@ export const SUMMARY_PROMPT_VERSION = 10;
 // 各模块 icon 现为 Lucide 图标 key（见 src/icons.js 的 SLX_ICON_PATHS），
 // 不再是 emoji。渲染处用 slxIcon(module.icon) 取得内联 SVG。
 export const MODULES = [
+  { id: 'dashboard', icon: 'dashboard', shortTitle: '总览', title: '控制台', desc: '模块运行状态、依赖关系与快捷入口。' },
   { id: 'summary', icon: 'summary', shortTitle: '总结', title: '自动总结', desc: '小总结、大总结、归档与 API 选择。' },
   { id: 'profile', icon: 'profile', shortTitle: '情感', title: '情感档案', desc: '关系阶段、情感变化、角色目标与隐秘动机。' },
   { id: 'outline', icon: 'outline', shortTitle: '大纲', title: '剧情大纲', desc: '故事核心、章节蓝图与当前推进进度。' },

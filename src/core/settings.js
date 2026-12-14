@@ -198,7 +198,7 @@ export const defaultGlobalSettings = Object.freeze({
   schemaVersion: STORAGE_VERSION,
   enabled: true,
   theme: 'light',
-  activeModule: 'summary',
+  activeModule: 'dashboard',
   promptOverrides: createDefaultPromptOverrides(),
   ui: {
     lastOpenedAt: '',
@@ -708,6 +708,12 @@ export function getChatState() {
   return state;
 }
 
+let onChatStateSaved = null;
+
+export function setChatStateSavedHandler(handler) {
+  onChatStateSaved = handler;
+}
+
 export function saveChatState() {
   const state = getChatState();
   state.diagnostics.lastSavedAt = formatTimestamp();
@@ -722,6 +728,7 @@ export function saveChatState() {
   } else {
     context?.saveSettingsDebounced?.();
   }
+  onChatStateSaved?.();
 }
 
 export function getStorageDiagnostics() {

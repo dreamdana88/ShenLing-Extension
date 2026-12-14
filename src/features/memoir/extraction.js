@@ -6,6 +6,7 @@ import {
 import {
   collectEmotionProfiles,
 } from '../../core/context-resolver.js';
+import { resolveModuleControlState } from '../../core/module-controls.js';
 import {
   buildMemoirExtractPrompt,
   PROMPT_IDS,
@@ -91,8 +92,9 @@ function parseMemoirJson(raw) {
  *   overview: any[], memories: any[] }>}
  */
 export async function tryExtractMemoirFromGrandSummary(archiveRecord, { generate, grandMemoryText, force = false } = {}) {
-  const memoirSettings = getMemoirSettings();
-  if (!force && !memoirSettings.enabled) {
+  const settings = getGlobalSettings();
+  const memoirSettings = getMemoirSettings(settings);
+  if (!force && !resolveModuleControlState('memoir', { settings }).effective) {
     return { skipped: 'disabled', overview: [], memories: [] };
   }
   if (typeof generate !== 'function') {
@@ -122,7 +124,6 @@ export async function tryExtractMemoirFromGrandSummary(archiveRecord, { generate
     return { skipped: 'no_material', sourceKey, overview: [], memories: [] };
   }
 
-  const settings = getGlobalSettings();
   const prompt = buildMemoirExtractPrompt({
     grandMemoryMaterial,
     emotionMaterial: buildEmotionMaterial(),

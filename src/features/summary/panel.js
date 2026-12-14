@@ -17,6 +17,7 @@ import {
   setChatMessageContent,
 } from '../../core/chat.js';
 import { captureChatScope, evaluateChatScope } from '../../core/chat-scope.js';
+import { getSummaryTaskLabel } from '../../core/module-controls.js';
 import {
   assertGrandMemoryContent,
   extractMemoryBlocks,
@@ -284,6 +285,11 @@ async function saveGrandMemoryEditorContent() {
   }
 }
 
+export function getLatestSummaryCommunicationLog(settings) {
+  const entries = settings.communicationLog?.entries;
+  return Array.isArray(entries) ? entries.find(entry => String(entry?.moduleName || '').startsWith('自动总结')) : undefined;
+}
+
 export function renderSummarySettingsPanel(settings, chatState) {
   const summary = getSummarySettings(settings);
   const apiProfile = getActiveApiProfileForPanel(settings);
@@ -299,18 +305,9 @@ export function renderSummarySettingsPanel(settings, chatState) {
   const latestArchiveLabel = latestArchiveRecord
     ? `第 ${latestArchiveRecord.summaryMessageId ?? '?'} 楼 | 归档范围 ${latestArchiveRecord.archiveFrom ?? '?'}-${latestArchiveRecord.archiveTo ?? '?'}`
     : '无';
-  const latestLog = settings.communicationLog?.entries?.[0];
+  const latestLog = getLatestSummaryCommunicationLog(settings);
   const latestLogLabel = latestLog ? `${latestLog.status === 'failure' ? '失败' : '成功'} · ${latestLog.startedAt}` : '无';
-  const runningTaskLabels = {
-    none: '空闲',
-    opening_memory: '0楼总结中',
-    memory: '小总结中',
-    manual_memory: '手动小总结中',
-    grand_memory: '大总结中',
-    total_grand_memory: '总档案合并中',
-    legacy_grand_memory: '旧聊天归档中',
-  };
-  const runningLabel = runningTaskLabels[chatState.summary.runningTask] || chatState.summary.runningTask || '空闲';
+  const runningLabel = getSummaryTaskLabel(chatState.summary.runningTask);
   const sourceTags = getSummarySourceTags(summary);
   const sourceRulesCollapsed = settings.ui?.sourceRulesCollapsed !== false;
   const allMessages = activeArchiveRecords.length ? getChatMessagesSafe(undefined, { hide_state: 'all' }) : [];

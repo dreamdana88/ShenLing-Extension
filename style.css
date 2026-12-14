@@ -10992,3 +10992,307 @@ body.dark .slx-memory-wrap,
     animation-duration: 1.6s;
   }
 }
+
+/* Dashboard: a compact status list, not a second layer of cards. */
+.slx-dashboard {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.slx-dashboard-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 6px 0;
+}
+
+.slx-dashboard-header h2 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.3;
+}
+
+.slx-dashboard-header p {
+  margin: 2px 0 0;
+  color: var(--slx-muted);
+  font-size: 12px;
+}
+
+.slx-dashboard-master {
+  display: flex;
+  flex: none;
+  align-items: center;
+  color: var(--slx-muted);
+  font-size: 12px;
+}
+
+.slx-dashboard-runtime {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--slx-border-dim);
+  border-radius: 9px;
+  background: var(--slx-bg-soft);
+  color: var(--slx-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.slx-dashboard-runtime-task {
+  color: var(--slx-text);
+  font-weight: 700;
+}
+
+.slx-dashboard-metric {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.slx-dashboard-notice,
+.slx-dashboard-enter {
+  box-sizing: border-box;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--slx-accent-text);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.slx-dashboard-notice {
+  min-height: 30px;
+  max-width: 100%;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--slx-bg-btn);
+  color: var(--slx-text);
+  font: inherit;
+  text-align: start;
+}
+
+.slx-dashboard-notice-warning {
+  border-color: var(--slx-danger-soft);
+  background: var(--slx-danger-soft);
+}
+
+.slx-dashboard-notice-warning .slx-ico {
+  color: var(--slx-danger);
+}
+
+.slx-dashboard-notice .slx-ico {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.slx-dashboard-group h3 {
+  margin: 0;
+  padding: 2px 6px 4px;
+  color: var(--slx-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.slx-dashboard-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.slx-dashboard-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
+  align-items: center;
+  column-gap: 2px;
+  padding: 1px 2px 1px 6px;
+  border-top: 1px solid var(--slx-border-dim);
+}
+
+.slx-dashboard-module {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.slx-dashboard-icon {
+  flex: none;
+  align-self: flex-start;
+  color: var(--slx-accent-text);
+  font-size: 16px;
+  line-height: 1;
+  padding-top: 2px;
+}
+
+.slx-dashboard-icon .slx-ico {
+  display: block;
+}
+
+.slx-dashboard-module-copy {
+  min-width: 0;
+}
+
+.slx-dashboard-module-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 6px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.slx-dashboard-state {
+  white-space: nowrap;
+  color: var(--slx-muted);
+  font-size: 11px;
+}
+
+.slx-dashboard-state[data-state='running'] {
+  color: var(--slx-accent-text);
+  font-weight: 700;
+}
+
+.slx-dashboard-reason {
+  display: block;
+  margin-top: 1px;
+  color: var(--slx-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.slx-dashboard-row > .slx-dashboard-toggle {
+  grid-column: 2;
+}
+
+.slx-dashboard-enter {
+  grid-column: 3;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  font-size: 17px;
+}
+
+.slx-dashboard-toggle {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+}
+
+.slx-dashboard-toggle > input[type='checkbox'] {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.slx-dashboard-track {
+  position: relative;
+  box-sizing: border-box;
+  width: 32px;
+  height: 18px;
+  border: 1px solid var(--slx-muted);
+  border-radius: 999px;
+  background: var(--slx-bg-btn);
+  color: var(--slx-muted);
+}
+
+.slx-dashboard-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border: 1px solid currentColor;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.slx-dashboard-toggle > input:checked + .slx-dashboard-track {
+  border-color: var(--slx-accent-text);
+  background: var(--slx-bg-card-hover);
+  color: var(--slx-accent-text);
+}
+
+.slx-dashboard-toggle > input:checked + .slx-dashboard-track::after {
+  transform: translateX(14px);
+}
+
+.slx-dashboard-toggle > input:disabled {
+  cursor: not-allowed;
+}
+
+.slx-dashboard-toggle > input:disabled + .slx-dashboard-track {
+  border-style: dashed;
+  border-color: var(--slx-muted);
+  background: transparent;
+  color: var(--slx-muted);
+}
+
+.slx-dashboard-enter:hover,
+.slx-dashboard-notice:hover,
+.slx-dashboard-toggle > input:not(:disabled):hover + .slx-dashboard-track {
+  background: var(--slx-bg-card-hover);
+}
+
+.slx-dashboard-enter:active,
+.slx-dashboard-notice:active {
+  border-color: var(--slx-accent-text);
+}
+
+.slx-dashboard :is(button, h2):focus-visible,
+.slx-dashboard-toggle > input:focus-visible + .slx-dashboard-track {
+  outline: 2px solid var(--slx-accent-text);
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .slx-dashboard-notice {
+    min-height: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  .slx-dashboard-track {
+    forced-color-adjust: none;
+    border-color: ButtonText;
+    background: Canvas;
+    color: ButtonText;
+  }
+
+  .slx-dashboard-toggle > input:checked + .slx-dashboard-track {
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .slx-dashboard-toggle > input:disabled + .slx-dashboard-track {
+    border-color: GrayText;
+    background: Canvas;
+    color: GrayText;
+  }
+
+  .slx-dashboard :is(button, h2):focus-visible,
+  .slx-dashboard-toggle > input:focus-visible + .slx-dashboard-track {
+    outline-color: Highlight;
+  }
+}

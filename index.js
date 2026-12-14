@@ -19,6 +19,14 @@ import {
   registerWorldInfoContextEvents,
 } from './src/core/context-resolver.js';
 import { createViewportSyncController } from './src/core/viewport-sync.js';
+import { getContextSafe } from './src/core/chat.js';
+import { getTavernEventsSafe, registerTavernEvent } from './src/core/tavern-events.js';
+import { getModuleControlTarget, resolveModuleControlState } from './src/core/module-controls.js';
+import {
+  bindDashboardPanelEvents,
+  refreshDashboardPanel,
+  renderDashboardPanel,
+} from './src/features/dashboard/panel.js';
 import { registerPendingCommitEvents } from './src/core/pending-commit.js';
 import { registerConfirmedLifecycleEvents } from './src/features/summary/confirmed-lifecycle.js';
 import { registerPromptStateLineSanitizerEvents } from './src/core/prompt-state-lines.js';
@@ -32,6 +40,7 @@ import {
 import {
   defaultGlobalSettings,
   getAffectionSettings,
+  getChatBeautifySettings,
   getChatState,
   getContextInfo,
   getEmotionProfileSettings,
@@ -40,6 +49,7 @@ import {
   getStorageDiagnostics,
   saveChatState,
   saveGlobalSettings,
+  setChatStateSavedHandler,
 } from './src/core/settings.js';
 import { configureSummaryWorkflow, notifySummary } from './src/features/summary/runtime.js';
 import {
@@ -85,9 +95,11 @@ import {
 import {
   configureEmotionProfileWorkflow,
   registerEmotionProfileEvents,
+  syncEmotionProfileInjection,
 } from './src/features/emotion-profile/workflow.js';
 import {
   registerChatBeautifyRenderer,
+  scheduleBeautifyRefresh,
 } from './src/features/chat-beautify/renderer.js';
 import {
   bindContextDiagnosticsPanelEvents,
@@ -127,6 +139,7 @@ import {
 import {
   configurePlotOutlineWorkflow,
   registerPlotOutlineEvents,
+  syncPlotOutlineInjection,
 } from './src/features/plot-outline/workflow.js';
 import {
   bindAffectionPanelEvents,
@@ -135,6 +148,7 @@ import {
   renderAffectionPanel,
 } from './src/features/affection/panel.js';
 import { configureAffectionWorkflow } from './src/features/affection/runtime.js';
+import { syncAffectionInjection } from './src/features/affection/injection.js';
 import { registerAffectionWorkflowEvents } from './src/features/affection/workflow.js';
 import {
   bindPromptEditorPanelEvents,
@@ -147,6 +161,7 @@ let panelRoot = null;
 let communicationLogOpen = false;
 let floatingButtonIgnoreClick = false;
 let settingsModuleTab = 'basic';
+let dashboardRefreshQueued = false;
 const FLOATING_BUTTON_DRAG_THRESHOLD = 6;
 
 function getViewportBox() {
@@ -539,7 +554,9 @@ function renderModuleHeaderAction(activeModule, settings) {
 function createModuleButton(module, settings) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = `slx-module-btn${settings.activeModule === module.id ? ' slx-module-btn-active' : ''}`;
+  const active = getActiveModule(settings).id === module.id;
+  button.className = `slx-module-btn${active ? ' slx-module-btn-active' : ''}`;
+  if (active) button.setAttribute('aria-current', 'page');
   button.dataset.moduleId = module.id;
   button.title = module.title;
   button.setAttribute('aria-label', module.title);
@@ -697,10 +714,108 @@ function renderApiSettingsPanel(settings) {
     </div>
   `;
 }
+function getDashboardSnapshot(settings = getGlobalSettings()) {
+  // 复用原有的迁移规则，避免旧设置在第一次切换后又被渲染器迁移覆盖。
+  getAffectionSettings(settings);
+  getChatBeautifySettings(settings);
+  return {
+    settings,
+    chatState: getChatState(),
+    hasChatMetadata: Boolean(getContextSafe()?.chatMetadata),
+  };
+}
+
+function syncControlInjection(sync) {
+  void sync().catch(error => {
+    console.warn('[蜃灵助手] 更新模块注入失败。', error);
+    notifySummary('warning', '开关已保存，提示词注入未同步。', '蜃灵助手');
+  });
+}
+
+function syncSummaryControl(enabled) {
+  const settings = getGlobalSettings();
+  handleAutoSummaryEnabledChanged(settings.enabled && enabled);
+  syncSettingsPanelState();
+  syncControlInjection(syncEmotionProfileInjection);
+  syncControlInjection(() => syncAffectionInjection({ settings, chatState: getChatState() }));
+}
+
+function setPluginEnabled(enabled) {
+  const settings = getGlobalSettings();
+  settings.enabled = enabled;
+  saveGlobalSettings();
+  handleAutoSummaryEnabledChanged(enabled && settings.modules.summary.enabled);
+  syncSettingsPanelState();
+  scheduleBeautifyRefresh({ full: true });
+  syncControlInjection(syncEmotionProfileInjection);
+  syncControlInjection(() => syncAffectionInjection({ settings, chatState: getChatState() }));
+  syncControlInjection(syncPlotOutlineInjection);
+  queueDashboardRefresh();
+}
+
+function openModule(moduleId) {
+  const module = MODULES.find(item => item.id === moduleId);
+  if (!module) return;
+  const settings = getGlobalSettings();
+  settings.activeModule = module.id;
+  saveGlobalSettings();
+  renderFloatingPanel({ moduleScrollTop: panelRoot.querySelector('.slx-module-grid')?.scrollTop ?? 0 });
+  if (module.id === 'dashboard') panelRoot.querySelector('[data-slx-dashboard-heading]')?.focus({ preventScroll: true });
+  else panelRoot.querySelector('.slx-detail-name')?.focus({ preventScroll: true });
+}
+
+function bindDashboardActions(panel) {
+  if (!panel) return;
+  const renderedChatId = getContextInfo().chatId;
+  bindDashboardPanelEvents(panel, {
+    onEnter: openModule,
+    onToggle(moduleId, enabled) {
+      const snapshot = getDashboardSnapshot();
+      const control = resolveModuleControlState(moduleId, snapshot);
+      const target = getModuleControlTarget(moduleId, snapshot);
+      if (control?.controlKind !== 'toggle' || control.disabled || !target) return false;
+      if (moduleId === 'outline' && renderedChatId !== snapshot.chatState.identity?.chatId) return false;
+
+      const { settings, chatState } = snapshot;
+      if (moduleId === 'plugin') {
+        setPluginEnabled(enabled);
+      } else {
+        target.enabled = enabled;
+        if (control.scope === 'chat') saveChatState();
+        else saveGlobalSettings();
+
+        if (moduleId === 'summary') syncSummaryControl(enabled);
+        if (moduleId === 'profile') syncControlInjection(syncEmotionProfileInjection);
+        if (moduleId === 'pursuit') syncControlInjection(() => syncAffectionInjection({ settings, chatState }));
+        if (moduleId === 'outline') syncControlInjection(syncPlotOutlineInjection);
+        if (moduleId === 'chatBeautify') scheduleBeautifyRefresh({ full: true });
+      }
+      refreshDashboardPanel(panel, getDashboardSnapshot(), bindDashboardActions, { focusKey: `toggle-${moduleId}` });
+      return true;
+    },
+  });
+}
+
+function refreshOpenDashboard({ force = false } = {}) {
+  if (!isFloatingPanelOpen() || communicationLogOpen) return;
+  const panel = panelRoot.querySelector('[data-slx-dashboard]');
+  if (panel) refreshDashboardPanel(panel, getDashboardSnapshot(), bindDashboardActions, { force });
+}
+
+function queueDashboardRefresh() {
+  if (dashboardRefreshQueued || !isFloatingPanelOpen() || communicationLogOpen
+    || !panelRoot.querySelector('[data-slx-dashboard]')) return;
+  dashboardRefreshQueued = true;
+  queueMicrotask(() => {
+    dashboardRefreshQueued = false;
+    refreshOpenDashboard();
+  });
+}
+
 function renderModuleDetail(module, settings) {
-  const info = getContextInfo();
+  if (module.id === 'dashboard') return renderDashboardPanel(getDashboardSnapshot(settings));
+
   const chatState = getChatState();
-  const diagnostics = getStorageDiagnostics();
 
   if (module.id === 'summary') {
     return renderSummarySettingsPanel(settings, chatState);
@@ -739,6 +854,8 @@ function renderModuleDetail(module, settings) {
   }
 
   if (module.id === 'settings') {
+    const info = getContextInfo();
+    const diagnostics = getStorageDiagnostics();
     return `
       <div class="slx-settings-module-root">
         <div class="slx-settings-tabs" role="tablist" aria-label="设置页面">
@@ -834,16 +951,16 @@ function renderFloatingPanel(options = {}) {
           ${MODULES.map(module => createModuleButton(module, settings).outerHTML).join('')}
         </nav>
         <section class="slx-detail">
-          <div class="slx-detail-head">
+          ${activeModule.id === 'dashboard' ? '' : `<div class="slx-detail-head">
             <div class="slx-detail-main">
               <span class="slx-detail-icon">${slxIcon(activeModule.icon)}</span>
               <div>
-                <div class="slx-detail-name">${escapeHtml(activeModule.title)}</div>
+                <div class="slx-detail-name" tabindex="-1">${escapeHtml(activeModule.title)}</div>
                 <div class="slx-detail-desc">${escapeHtml(activeModule.desc)}</div>
               </div>
             </div>
             <div class="slx-detail-actions">${renderModuleHeaderAction(activeModule, settings)}</div>
-          </div>
+          </div>`}
           ${renderModuleDetail(activeModule, settings)}
         </section>
       </main>
@@ -989,6 +1106,7 @@ function renderFloatingPanel(options = {}) {
   });
 
 
+  bindDashboardActions(panelRoot.querySelector('[data-slx-dashboard]'));
   bindSummaryPanelEvents(panelRoot, settings);
   bindWordReplacePanelEvents(panelRoot, settings);
   bindEmotionProfilePanelEvents(panelRoot, settings);
@@ -1023,12 +1141,7 @@ function renderFloatingPanel(options = {}) {
   });
 
   panelRoot.querySelectorAll('.slx-module-btn').forEach(button => {
-    button.addEventListener('click', () => {
-      const moduleGrid = panelRoot.querySelector('.slx-module-grid');
-      settings.activeModule = button.dataset.moduleId || 'summary';
-      saveGlobalSettings();
-      renderFloatingPanel({ moduleScrollTop: moduleGrid?.scrollTop ?? 0 });
-    });
+    button.addEventListener('click', () => openModule(button.dataset.moduleId));
   });
 
   const moduleGrid = panelRoot.querySelector('.slx-module-grid');
@@ -1349,10 +1462,7 @@ function renderSettingsPanel() {
 
   container.querySelector('#shenling-assistant-open')?.addEventListener('click', openFloatingPanel);
   container.querySelector('#shenling-assistant-enabled')?.addEventListener('change', event => {
-    settings.enabled = Boolean(event.currentTarget.checked);
-    saveGlobalSettings();
-    handleAutoSummaryEnabledChanged(settings.enabled);
-    syncSettingsPanelState();
+    setPluginEnabled(Boolean(event.currentTarget.checked));
   });
   container.querySelector('#shenling-assistant-floating-enabled')?.addEventListener('change', event => {
     settings.ui.showFloatingButton = Boolean(event.currentTarget.checked);
@@ -1380,7 +1490,7 @@ function init() {
     getPanelRoot: () => panelRoot,
     refreshPanel: renderFloatingPanel,
     syncSettingsPanelState,
-    onAutoSummaryEnabledChanged: handleAutoSummaryEnabledChanged,
+    onAutoSummaryEnabledChanged: syncSummaryControl,
   });
   configureWordReplacePanel({
     getPanelRoot: () => panelRoot,
@@ -1483,6 +1593,8 @@ function init() {
   registerPlotOutlineEvents();
   registerWorldInfoContextEvents();
   registerChatBeautifyRenderer();
+  setChatStateSavedHandler(queueDashboardRefresh);
+  registerTavernEvent(getTavernEventsSafe().CHAT_CHANGED, () => refreshOpenDashboard({ force: true }));
   renderSettingsPanel();
   renderFloatingButton();
   ensureWandMenuEntry();

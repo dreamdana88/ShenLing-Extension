@@ -9,6 +9,7 @@ import {
   saveChatState,
 } from '../../core/settings.js';
 import { getContextSafe } from '../../core/chat.js';
+import { resolveModuleControlState } from '../../core/module-controls.js';
 import {
   getMemoryField,
   getMemoryFields,
@@ -300,8 +301,8 @@ function getCurrentPendingEmotionItems(settings = getGlobalSettings()) {
 }
 
 export function shouldAnalyzeEmotionProfile(settings = getGlobalSettings()) {
-  const emotionSettings = getEmotionProfileSettings(settings);
-  return Boolean(emotionSettings.enabled);
+  getEmotionProfileSettings(settings);
+  return resolveModuleControlState('profile', { settings }).effective;
 }
 
 export function buildEmotionUpdatePromptSection(settings = getGlobalSettings()) {
@@ -646,11 +647,7 @@ export async function syncEmotionProfileInjection() {
       : null;
   if (!setExtensionPrompt) return;
 
-  const settings = getGlobalSettings();
-  const emotionSettings = getEmotionProfileSettings(settings);
-  const content = emotionSettings.enabled
-    ? buildEmotionProfileInjection()
-    : '';
+  const content = shouldAnalyzeEmotionProfile() ? buildEmotionProfileInjection() : '';
 
   if (!content) {
     await clearEmotionProfileInjection(setExtensionPrompt);
@@ -664,10 +661,7 @@ export async function syncEmotionProfileInjection() {
     EMOTION_PROFILE_INJECT_DEPTH,
     false,
     0,
-    () => {
-      const latestSettings = getEmotionProfileSettings(getGlobalSettings());
-      return Boolean(latestSettings.enabled && buildEmotionProfileInjection());
-    },
+    () => Boolean(shouldAnalyzeEmotionProfile() && buildEmotionProfileInjection()),
   );
 }
 

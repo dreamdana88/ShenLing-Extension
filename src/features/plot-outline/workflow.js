@@ -1,4 +1,5 @@
 ﻿import { getContextSafe } from '../../core/chat.js';
+import { resolveModuleControlState } from '../../core/module-controls.js';
 import {
   getTavernEventsSafe,
   registerTavernEvent,
@@ -488,7 +489,12 @@ export async function syncPlotOutlineInjection() {
       : null;
   if (!setExtensionPrompt) return;
 
-  const content = buildPlotOutlineInjection();
+  const canInject = () => resolveModuleControlState('outline', {
+    settings: getGlobalSettings(),
+    chatState: getChatState(),
+    hasChatMetadata: Boolean(getContextSafe()?.chatMetadata),
+  }).effective;
+  const content = canInject() ? buildPlotOutlineInjection() : '';
 
   if (!content) {
     await clearPlotOutlineInjection(setExtensionPrompt);
@@ -502,7 +508,7 @@ export async function syncPlotOutlineInjection() {
     PLOT_OUTLINE_INJECT_DEPTH,
     false,
     0,
-    () => Boolean(buildPlotOutlineInjection()),
+    () => Boolean(canInject() && buildPlotOutlineInjection()),
   );
 }
 
