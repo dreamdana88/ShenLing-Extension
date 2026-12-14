@@ -208,6 +208,10 @@ export function createScannedSummaryState(
 export function scanExistingSummaryState() {
   const chatState = getChatState();
   const scannedState = createScannedSummaryState(chatState.summary);
+  const changed = Object.keys(scannedState).some(
+    key => JSON.stringify(chatState.summary[key]) !== JSON.stringify(scannedState[key]),
+  );
+  if (!changed) return chatState;
   chatState.summary = {
     ...chatState.summary,
     ...scannedState,

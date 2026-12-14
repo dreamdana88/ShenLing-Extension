@@ -12,7 +12,7 @@ import {
   getTavernEventsSafe,
   registerTavernEvent,
 } from '../../core/tavern-events.js';
-import { renderGrandMemoryCard } from './render-grand-memory.js?v=0.16.34';
+import { renderGrandMemoryCard } from './render-grand-memory.js';
 import { renderMemoryCard } from './render-memory.js';
 
 export const MEMORY_RENDER_DELAY_MS = 220;

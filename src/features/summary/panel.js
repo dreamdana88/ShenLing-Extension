@@ -13,6 +13,7 @@ import {
   createMessageIdRange,
   formatMessageIdList,
   getChatMessageById,
+  getChatMessagesSafe,
   setChatMessageContent,
 } from '../../core/chat.js';
 import { captureChatScope, evaluateChatScope } from '../../core/chat-scope.js';
@@ -106,14 +107,15 @@ function renderDiagnosticLine(label, value) {
   return `<div class="slx-info-line"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`;
 }
 
-function createArchiveRecordView(record) {
+function createArchiveRecordView(record, messagesById = null) {
   const totalIds = createMessageIdRange(record.archiveFrom, record.archiveTo);
   const hiddenIds = [];
   const visibleIds = [];
   const missingIds = [];
+  const getMessage = id => (messagesById ? messagesById.get(Number(id)) || null : getChatMessageById(id));
 
   totalIds.forEach(messageId => {
-    const message = getChatMessageById(messageId);
+    const message = getMessage(messageId);
     if (!message) {
       missingIds.push(messageId);
     } else if (message.is_hidden) {
@@ -123,7 +125,7 @@ function createArchiveRecordView(record) {
     }
   });
 
-  const summaryMessage = getChatMessageById(record.summaryMessageId);
+  const summaryMessage = getMessage(record.summaryMessageId);
   const summaryMissing = !summaryMessage;
   const summaryHidden = Boolean(summaryMessage?.is_hidden);
   const summaryStatus = summaryMissing ? '大总结缺失' : summaryHidden ? '大总结被隐藏' : '大总结显示中';
@@ -311,7 +313,9 @@ export function renderSummarySettingsPanel(settings, chatState) {
   const runningLabel = runningTaskLabels[chatState.summary.runningTask] || chatState.summary.runningTask || '空闲';
   const sourceTags = getSummarySourceTags(summary);
   const sourceRulesCollapsed = settings.ui?.sourceRulesCollapsed !== false;
-  const archiveRecordViews = [...activeArchiveRecords].reverse().map(createArchiveRecordView);
+  const allMessages = activeArchiveRecords.length ? getChatMessagesSafe(undefined, { hide_state: 'all' }) : [];
+  const messagesById = allMessages.length ? new Map(allMessages.map(message => [Number(message.message_id), message])) : null;
+  const archiveRecordViews = [...activeArchiveRecords].reverse().map(record => createArchiveRecordView(record, messagesById));
   const totalGrandPlan = createTotalGrandMemoryPlan(chatState);
   const legacyBatchSize = summary.legacyArchiveBatchSize || '';
   const summarySourceModeLabel = summary.includeUserInput ? '续写模式：用户输入 + AI 正文' : '转述模式：仅 AI 正文';
