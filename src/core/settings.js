@@ -714,14 +714,22 @@ export function setChatStateSavedHandler(handler) {
   onChatStateSaved = handler;
 }
 
-export function saveChatState() {
+export function saveChatState({ targetMetadata = null } = {}) {
+  const context = getContextSafe();
+  if (targetMetadata && context?.chatMetadata !== targetMetadata) throw new Error('目标聊天发生变化。');
   const state = getChatState();
   state.diagnostics.lastSavedAt = formatTimestamp();
-
-  const context = getContextSafe();
   // 无 chatMetadata（尚无激活聊天）时不要触发 saveMetadata，否则 ST 会弹“聊天无法保存”。
   if (!context?.chatMetadata) {
     return;
+  }
+  if (targetMetadata) {
+    const save = typeof context.saveMetadata === 'function' ? context.saveMetadata : context.saveMetadataDebounced;
+    if (typeof save !== 'function') throw new Error('酒馆未提供聊天保存接口。');
+    return Promise.resolve(save.call(context)).then(result => {
+      if (result === false) throw new Error('酒馆未接受这次聊天保存。');
+      onChatStateSaved?.();
+    });
   }
   if (typeof context?.saveMetadataDebounced === 'function') {
     context.saveMetadataDebounced();
@@ -729,6 +737,30 @@ export function saveChatState() {
     context?.saveSettingsDebounced?.();
   }
   onChatStateSaved?.();
+}
+
+// 调用方确认目标聊天后才可执行。失败只恢复本次写过的 metadata 对象。
+export async function restoreChatStateFromBackup(nextState) {
+  const context = getContextSafe();
+  const metadata = context?.chatMetadata;
+  if (!metadata || (typeof context.saveMetadata !== 'function' && typeof context.saveMetadataDebounced !== 'function')) {
+    throw new Error('当前聊天没有可用的保存接口，未覆盖数据。');
+  }
+  const hadState = Object.hasOwn(metadata, CHAT_STATE_KEY);
+  const original = metadata[CHAT_STATE_KEY];
+  metadata[CHAT_STATE_KEY] = nextState;
+  try {
+    const normalized = getChatState();
+    if (normalized !== nextState) throw new Error('目标聊天发生变化。');
+    await saveChatState({ targetMetadata: metadata });
+    return normalized;
+  } catch {
+    if (metadata[CHAT_STATE_KEY] === nextState) {
+      if (hadState) metadata[CHAT_STATE_KEY] = original;
+      else delete metadata[CHAT_STATE_KEY];
+    }
+    throw new Error('酒馆未能完成恢复，已尽可能还原本次写入的状态。请保留备份后重试。');
+  }
 }
 
 export function getStorageDiagnostics() {

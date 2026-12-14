@@ -29,7 +29,7 @@ function renderEntry(id, title, content, buttonClass, focusKey, description = ''
 
 function renderModuleRow(id, snapshot) {
   const state = resolveModuleControlState(id, snapshot);
-  const module = moduleById.get(id) || { title: '聊天美化', icon: 'sparkles' };
+  const module = moduleById.get(id) || { title: '总结美化', icon: 'sparkles' };
   const statusId = `slx-dashboard-status-${id}`;
   // 插件整体暂停的原因已在顶部说明，行内仅重复需要采取行动的依赖。
   const reason = state.reason === '插件总开关已关闭' ? '' : state.reason;

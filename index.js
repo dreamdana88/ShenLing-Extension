@@ -1,4 +1,5 @@
 import {
+  CHAT_STATE_KEY,
   MODULES,
   PLUGIN_VERSION,
 } from './src/constants.js';
@@ -20,6 +21,14 @@ import {
 } from './src/core/context-resolver.js';
 import { createViewportSyncController } from './src/core/viewport-sync.js';
 import { getContextSafe } from './src/core/chat.js';
+import {
+  buildChatBackupFilename,
+  createChatBackupPayload,
+  parseAndValidateChatBackup,
+  prepareImportedChatState,
+  summarizeChatBackup,
+} from './src/core/chat-backup.js';
+import { captureChatScope, evaluateChatScope, isChatScopeAvailable } from './src/core/chat-scope.js';
 import { getTavernEventsSafe, registerTavernEvent } from './src/core/tavern-events.js';
 import { getModuleControlTarget, resolveModuleControlState } from './src/core/module-controls.js';
 import {
@@ -47,6 +56,7 @@ import {
   getGlobalSettings,
   getMemoirSettings,
   getStorageDiagnostics,
+  restoreChatStateFromBackup,
   saveChatState,
   saveGlobalSettings,
   setChatStateSavedHandler,
@@ -812,6 +822,239 @@ function queueDashboardRefresh() {
   });
 }
 
+function getChatBackupIdentity() {
+  const info = getContextInfo();
+  const groupId = getContextSafe()?.groupId;
+  return groupId ? { ...info, characterId: `group:${groupId}` } : info;
+}
+
+function getChatBackupAvailability(info = getChatBackupIdentity(), hasMetadata = Boolean(getContextSafe()?.chatMetadata)) {
+  const canExport = hasMetadata && Boolean(String(info.chatId ?? '').trim());
+  const canRestore = canExport && isChatScopeAvailable(captureChatScope(info));
+  return {
+    canExport, canRestore,
+    message: !canExport ? '请先打开聊天。' : !canRestore ? '当前聊天身份无法核对，暂不能导入。' : '',
+  };
+}
+
+function renderChatBackupCard(info, hasMetadata) {
+  const { canExport, canRestore, message } = getChatBackupAvailability(info, hasMetadata);
+  return `
+    <section class="slx-detail-card slx-chat-backup-card" aria-labelledby="slx-chat-backup-heading">
+      <h3 class="slx-detail-title" id="slx-chat-backup-heading">当前聊天数据备份</h3>
+      <p>仅备份和恢复当前聊天的蜃灵数据，不影响聊天正文、全局设置与外部世界书。</p>
+      <div class="slx-chat-backup-actions">
+        <button class="slx-soft-btn" type="button" data-slx-backup-export ${canExport ? '' : 'disabled'}>导出当前聊天数据</button>
+        <button class="slx-soft-btn" type="button" data-slx-backup-import ${canRestore ? '' : 'disabled'}>导入恢复备份</button>
+        <input type="file" accept=".json,application/json" data-slx-backup-file hidden>
+      </div>
+      <small class="slx-chat-backup-note">备份文件未加密，请妥善保管。</small>
+      <small class="slx-chat-backup-note" data-slx-backup-availability ${message ? '' : 'hidden'}>${message}</small>
+    </section>`;
+}
+
+function syncChatBackupAvailability(root) {
+  const hint = root?.querySelector('[data-slx-backup-availability]');
+  if (!hint) return;
+  const { canExport, canRestore, message } = getChatBackupAvailability();
+  root.querySelector('[data-slx-backup-export]').disabled = !canExport;
+  root.querySelector('[data-slx-backup-import]').disabled = !canRestore;
+  hint.textContent = message;
+  hint.hidden = !message;
+}
+
+function downloadChatBackup() {
+  const context = getContextSafe();
+  const identity = getChatBackupIdentity();
+  if (!getChatBackupAvailability(identity, Boolean(context?.chatMetadata)).canExport) {
+    notifySummary('warning', '请先打开要备份的聊天。', '聊天数据备份');
+    return;
+  }
+  const now = new Date();
+  const payload = createChatBackupPayload({ chatState: context.chatMetadata[CHAT_STATE_KEY], identity, exportedAt: now });
+  const file = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(file);
+  const anchor = document.createElement('a');
+  try {
+    anchor.href = url;
+    anchor.download = buildChatBackupFilename(identity, now);
+    document.body.appendChild(anchor);
+    anchor.click();
+  } finally {
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+function renderChatBackupPreview(summary) {
+  const { sourceIdentity, targetIdentity, counts } = summary;
+  const metrics = [
+    ['情感档案', counts.emotionProfiles], ['好感度角色', counts.affectionProfiles], ['剧情大纲章节', counts.outlineChapters],
+    ['回忆录条目', counts.memoirEntries], ['回忆录待审', counts.memoirPending], ['采集草稿', counts.captureDrafts],
+    ['日记本', counts.diaryBooks], ['日记条目', counts.diaryEntries], ['小剧场收藏', counts.theaterResults],
+    ['大总结归档', counts.archiveRecords], ['七日日程', counts.hasSchedule ? '有' : '无'],
+  ];
+  const exportedAt = Date.parse(summary.exportedAt);
+  const formatIdentity = info => `
+    <strong>${escapeHtml(info.characterName || '未知角色')}</strong>
+    <span>${escapeHtml(info.chatName || info.chatId || '未知聊天')}</span>
+  `;
+  return `
+    <header class="slx-chat-backup-dialog-head">
+      <h3 id="slx-chat-backup-preview-heading">确认恢复聊天备份</h3>
+      <p class="slx-chat-backup-note">导出于 ${Number.isFinite(exportedAt) ? escapeHtml(new Date(exportedAt).toLocaleString('zh-CN')) : '未知时间'} · 插件 ${escapeHtml(summary.pluginVersion || '未知版本')}</p>
+    </header>
+    <div class="slx-chat-backup-dialog-body">
+      <div class="slx-chat-backup-identities">
+        <div><b>备份来源</b>${formatIdentity(sourceIdentity)}</div>
+        <div><b>覆盖目标</b>${formatIdentity(targetIdentity)}</div>
+      </div>
+      <p id="slx-chat-backup-overwrite" class="slx-chat-backup-warning">
+        ${summary.isCrossChat ? '<strong>跨聊天导入：</strong>' : ''}将用该备份覆盖当前聊天的全部蜃灵数据，不会合并。建议先另存目标聊天的备份。
+      </p>
+      <dl class="slx-chat-backup-metrics">
+        ${metrics.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}
+      </dl>
+      <p class="slx-chat-backup-note">不会写入聊天正文或外部世界书。跨聊天时不会沿用原世界书绑定决定。</p>
+      <p class="slx-chat-backup-warning" role="alert" data-slx-backup-error hidden></p>
+    </div>
+    <footer class="slx-chat-backup-actions slx-chat-backup-dialog-actions">
+      <button class="slx-soft-btn" type="button" data-slx-backup-cancel autofocus>取消</button>
+      <button class="slx-soft-btn slx-chat-backup-confirm" type="button" data-slx-backup-confirm>确认覆盖当前聊天</button>
+    </footer>`;
+}
+
+function showChatBackupPreview(root, trigger, payload) {
+  const identity = getChatBackupIdentity();
+  const scope = captureChatScope(identity);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'slx-chat-backup-dialog';
+  dialog.setAttribute('aria-labelledby', 'slx-chat-backup-preview-heading');
+  dialog.setAttribute('aria-describedby', 'slx-chat-backup-overwrite');
+  dialog.innerHTML = renderChatBackupPreview(summarizeChatBackup(payload, identity));
+  const confirmButton = dialog.querySelector('[data-slx-backup-confirm]');
+  const cancelButton = dialog.querySelector('[data-slx-backup-cancel]');
+  const error = dialog.querySelector('[data-slx-backup-error]');
+  const showError = message => {
+    error.textContent = message;
+    error.hidden = false;
+    error.scrollIntoView({ block: 'nearest' });
+  };
+
+  cancelButton.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', event => { if (cancelButton.disabled) event.preventDefault(); });
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    if (trigger.isConnected) trigger.focus({ preventScroll: true });
+  });
+  confirmButton.addEventListener('click', async () => {
+    if (!dialog.open || !dialog.isConnected || confirmButton.disabled) return;
+    const context = getContextSafe();
+    if (!context?.chatMetadata || !evaluateChatScope(scope, getChatBackupIdentity()).valid) {
+      showError('聊天已切换，未覆盖任何数据。请取消后在目标聊天重新选择备份。');
+      confirmButton.disabled = true;
+      cancelButton.focus();
+      return;
+    }
+    const summary = context.chatMetadata[CHAT_STATE_KEY]?.summary;
+    if ((summary?.runningTask && summary.runningTask !== 'none')
+      || (Array.isArray(summary?.confirmedTasks) && summary.confirmedTasks.some(task => task?.status === 'RUNNING' && task.chatIdentity === scope.chatId))) {
+      showError('当前聊天有总结任务正在运行。请等它结束，再确认覆盖。');
+      return;
+    }
+
+    confirmButton.disabled = true;
+    cancelButton.disabled = true;
+    confirmButton.textContent = '正在恢复…';
+    try {
+      await restoreChatStateFromBackup(prepareImportedChatState(payload, identity));
+    } catch (failure) {
+      showError(failure.message || '恢复失败，请保留原备份。');
+      confirmButton.disabled = false;
+      cancelButton.disabled = false;
+      confirmButton.textContent = '确认覆盖当前聊天';
+      cancelButton.focus();
+      return;
+    }
+
+    const stillCurrent = evaluateChatScope(scope, getChatBackupIdentity()).valid;
+    const syncResults = stillCurrent ? await Promise.allSettled([
+      syncEmotionProfileInjection(),
+      Promise.resolve().then(() => {
+        if (evaluateChatScope(scope, getChatBackupIdentity()).valid) {
+          return syncAffectionInjection({ settings: getGlobalSettings(), chatState: getChatState() });
+        }
+      }),
+      syncPlotOutlineInjection(),
+    ]) : [];
+    const detailScrollTop = root.querySelector('.slx-detail')?.scrollTop;
+    if (dialog.open) dialog.close();
+    if (isFloatingPanelOpen()) {
+      renderFloatingPanel({ detailScrollTop, moduleScrollTop: root.querySelector('.slx-module-grid')?.scrollTop });
+      root.querySelector('[data-slx-backup-import]:not(:disabled)')?.focus({ preventScroll: true });
+    }
+    if (syncResults.some(result => result.status === 'rejected')) {
+      notifySummary('warning', '备份已恢复并请求保存，但部分提示词注入未同步。', '聊天数据备份');
+    } else {
+      notifySummary('success', evaluateChatScope(scope, getChatBackupIdentity()).valid ? '已恢复当前聊天数据，并请求酒馆保存。' : '已恢复确认时的目标聊天数据，并请求酒馆保存。', '聊天数据备份');
+    }
+  });
+
+  root.querySelector('.slx-panel').appendChild(dialog);
+  try {
+    dialog.showModal();
+  } catch (failure) {
+    dialog.remove();
+    throw failure;
+  }
+}
+
+function bindChatBackupEvents(root) {
+  const importButton = root.querySelector('[data-slx-backup-import]');
+  const input = root.querySelector('[data-slx-backup-file]');
+  if (!importButton || !input) return;
+  let fileScope = null;
+  root.querySelector('[data-slx-backup-export]')?.addEventListener('click', () => {
+    try {
+      downloadChatBackup();
+    } catch {
+      notifySummary('error', '未能生成备份下载。当前聊天未被修改。', '聊天数据备份');
+    }
+  });
+  importButton.addEventListener('click', () => {
+    if (!getChatBackupAvailability().canRestore) {
+      notifySummary('warning', '无法核对目标聊天，请先打开聊天。', '聊天数据备份');
+      return;
+    }
+    fileScope = captureChatScope(getChatBackupIdentity());
+    input.click();
+  });
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || !fileScope) return;
+    const scope = fileScope;
+    importButton.disabled = true;
+    try {
+      const result = parseAndValidateChatBackup(await file.text());
+      if (!input.isConnected || !isFloatingPanelOpen()) return;
+      if (!getChatBackupAvailability().canRestore || !evaluateChatScope(scope, getChatBackupIdentity()).valid) {
+        notifySummary('warning', '读取文件时聊天已切换，未修改聊天。请重新选择备份。', '聊天数据备份');
+      } else if (!result.ok) {
+        notifySummary('error', result.error, '聊天数据备份');
+      } else {
+        showChatBackupPreview(root, importButton, result.payload);
+      }
+    } catch {
+      if (input.isConnected && isFloatingPanelOpen()) {
+        notifySummary('error', '无法读取或预览此备份文件，当前聊天未被修改。', '聊天数据备份');
+      }
+    } finally {
+      if (input.isConnected) syncChatBackupAvailability(root);
+    }
+  });
+}
+
 function renderModuleDetail(module, settings) {
   if (module.id === 'dashboard') return renderDashboardPanel(getDashboardSnapshot(settings));
 
@@ -873,6 +1116,7 @@ function renderModuleDetail(module, settings) {
               ${renderDiagnosticLine('聊天 ID', info.chatId || '未读取')}
               ${renderDiagnosticLine('版本', PLUGIN_VERSION)}
             </div>
+            ${renderChatBackupCard(getChatBackupIdentity(), diagnostics.hasChatMetadata)}
             <div class="slx-detail-card slx-muted-card">
               <div class="slx-detail-title">状态诊断</div>
               ${renderDiagnosticLine('全局设置键', diagnostics.globalKey)}
@@ -1107,6 +1351,7 @@ function renderFloatingPanel(options = {}) {
 
 
   bindDashboardActions(panelRoot.querySelector('[data-slx-dashboard]'));
+  bindChatBackupEvents(panelRoot);
   bindSummaryPanelEvents(panelRoot, settings);
   bindWordReplacePanelEvents(panelRoot, settings);
   bindEmotionProfilePanelEvents(panelRoot, settings);
@@ -1594,7 +1839,10 @@ function init() {
   registerWorldInfoContextEvents();
   registerChatBeautifyRenderer();
   setChatStateSavedHandler(queueDashboardRefresh);
-  registerTavernEvent(getTavernEventsSafe().CHAT_CHANGED, () => refreshOpenDashboard({ force: true }));
+  registerTavernEvent(getTavernEventsSafe().CHAT_CHANGED, () => {
+    refreshOpenDashboard({ force: true });
+    if (isFloatingPanelOpen()) syncChatBackupAvailability(panelRoot);
+  });
   renderSettingsPanel();
   renderFloatingButton();
   ensureWandMenuEntry();
