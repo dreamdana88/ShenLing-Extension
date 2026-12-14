@@ -537,7 +537,11 @@ test('mini-theater stream timeout uses TIMEOUT_ABORT and stream timeout copy for
   const originalSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (callback, timeoutMs, ...args) => originalSetTimeout(
     callback,
-    timeoutMs === 300000 ? 8 : timeoutMs === 2000 ? 30 : timeoutMs,
+    timeoutMs >= 295000 && timeoutMs <= 300000
+      ? 8
+      : timeoutMs >= 1500 && timeoutMs <= 2000
+        ? 30
+        : timeoutMs,
     ...args,
   );
 
@@ -586,8 +590,8 @@ test('mini-theater stop settlement timeout ends bounded with stopSettlementTimed
   // Only compress feature timeout; keep stop-grace path short but independent of other suite mocks.
   globalThis.setTimeout = (callback, timeoutMs, ...args) => {
     let delayMs = timeoutMs;
-    if (timeoutMs === 300000) delayMs = 5;
-    else if (timeoutMs === 2000) delayMs = 40;
+    if (timeoutMs >= 295000 && timeoutMs <= 300000) delayMs = 5;
+    else if (timeoutMs >= 1500 && timeoutMs <= 2000) delayMs = 40;
     return originalSetTimeout(callback, delayMs, ...args);
   };
 

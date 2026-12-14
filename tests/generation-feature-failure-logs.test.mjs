@@ -915,12 +915,18 @@ test('Schedule and Summary ordinary Feature Errors keep empty transport codes', 
   });
 });
 
+function isCompressedLongFormTimeout(timeoutMs) {
+  // runtime-generation computes remainingTimeoutMs = timeoutMs - (Date.now() - startedAt),
+  // which can be 299999ms when the wall clock ticks 1ms before setTimeout runs.
+  return Number.isFinite(timeoutMs) && timeoutMs >= 295000 && timeoutMs <= 300000;
+}
+
 async function withCompressedLongFormTimeout(run) {
   const originalSetTimeout = globalThis.setTimeout;
   const seenTimeouts = [];
   globalThis.setTimeout = (callback, timeoutMs, ...args) => originalSetTimeout(
     callback,
-    (seenTimeouts.push(timeoutMs), timeoutMs === 300000 ? 5 : timeoutMs),
+    (seenTimeouts.push(timeoutMs), isCompressedLongFormTimeout(timeoutMs) ? 5 : timeoutMs),
     ...args,
   );
   try {
@@ -991,7 +997,7 @@ test('Mini Theater main and secondary stream calls pass the shared 300-second ti
             return true;
           });
         });
-        assert.ok(seenTimeouts.includes(300000));
+        assert.ok(seenTimeouts.some(isCompressedLongFormTimeout));
       } finally {
         if (previousTavernHelper === undefined) delete globalThis.TavernHelper;
         else globalThis.TavernHelper = previousTavernHelper;
