@@ -22,6 +22,7 @@ import {
   createTotalGrandMemoryPlan,
   processAutoGrandMemory,
 } from '../src/features/summary/archive.js';
+import { clearSummaryWriteIgnored } from '../src/features/summary/state.js';
 import { createConfirmedEffectsCoordinator } from '../src/features/summary/confirmed-effects.js';
 import {
   bindSummaryPanelEvents,
@@ -93,6 +94,10 @@ function createRealContext({ characterId = 'char-a', chatId = 'chat-a', chat = [
 async function withMockGlobals(overrides, run) {
   const keys = Object.keys(overrides);
   const previous = Object.fromEntries(keys.map(key => [key, globalThis[key]]));
+  const previousConsoleLog = console.log;
+  const previousConsoleWarn = console.warn;
+  console.log = () => {};
+  console.warn = () => {};
   for (const [key, value] of Object.entries(overrides)) {
     if (value === undefined) delete globalThis[key];
     else globalThis[key] = value;
@@ -100,6 +105,8 @@ async function withMockGlobals(overrides, run) {
   try {
     return await run();
   } finally {
+    console.log = previousConsoleLog;
+    console.warn = previousConsoleWarn;
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete globalThis[key];
       else globalThis[key] = value;
@@ -574,6 +581,7 @@ test('1.4 processAutoGrandMemory hides archived floors using refresh: affected i
       refreshSummaryPanel: () => {},
     });
     await processAutoGrandMemory();
+    clearSummaryWriteIgnored(1, 'chat-a');
     assert.deepEqual(refreshModes, ['affected']);
     assert.equal(context.chat[0].is_hidden, true);
   });
